@@ -1,0 +1,250 @@
+#include <ESP8266WiFi.h>
+#include <Adafruit_BMP085.h>
+#include <Adafruit_Sensor.h>
+#include <DHT.h>
+
+#define DHTPIN 2
+#define DHTTYPE DHT11
+#define RAIN_PIN 12
+#define AIR_PIN 14
+
+DHT dht(DHTPIN, DHTTYPE);
+Adafruit_BMP085 bmp;
+WiFiServer server(80);
+
+const char* ssid     = "Weather_Station_IOT";
+const char* password = "123456789";
+
+float temperature = 0, humidity = 0, pressure = 0;
+int   airStatus = 0, rainStatus = 0;
+bool  bmpWorking = false;
+
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+  bmpWorking = bmp.begin();
+  if (!bmpWorking) Serial.println("BMP180 not found!");
+  pinMode(RAIN_PIN, INPUT_PULLUP);
+  pinMode(AIR_PIN, INPUT);
+  WiFi.softAP(ssid, password);
+  Serial.print("IP: ");
+  Serial.println(WiFi.softAPIP());
+  server.begin();
+}
+
+void readSensors() {
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+  if (!isnan(t)) temperature = t;
+  if (!isnan(h)) humidity = h;
+  if (bmpWorking) pressure = bmp.readPressure() / 100.0 + 47;
+  airStatus  = digitalRead(AIR_PIN);
+  rainStatus = digitalRead(RAIN_PIN);
+}
+
+// ── JSON endpoint ── called every 2s by browser JS
+void sendJSON(WiFiClient& client) {
+  String json = "{";
+  json += "\"t\":" + String(temperature, 1) + ",";
+  json += "\"h\":" + String(humidity, 1)    + ",";
+  json += "\"p\":" + String(pressure, 1)    + ",";
+  json += "\"a\":" + String(airStatus)      + ",";
+  json += "\"r\":" + String(rainStatus);
+  json += "}";
+
+  client.print(F("HTTP/1.1 200 OK\r\n"));
+  client.print(F("Content-Type: application/json\r\n"));
+  client.print(F("Access-Control-Allow-Origin: *\r\n"));
+  client.print(F("Connection: close\r\n\r\n"));
+  client.print(json);
+}
+
+// ── Send HTML in small chunks using F() to save RAM ──
+void sendWebPage(WiFiClient& client) {
+  client.print(F("HTTP/1.1 200 OK\r\n"));
+  client.print(F("Content-Type: text/html\r\n"));
+  client.print(F("Connection: close\r\n\r\n"));
+
+  client.print(F("<!DOCTYPE html><html><head>"));
+  client.print(F("<meta charset='UTF-8'>"));
+  client.print(F("<meta name='viewport' content='width=device-width,initial-scale=1'>"));
+  client.print(F("<title>Weather Station</title>"));
+  client.print(F("<style>"));
+  client.print(F("*{margin:0;padding:0;box-sizing:border-box}"));
+  client.print(F("body{font-family:Arial,sans-serif;background:#0d1117;color:#e6edf3;min-height:100vh;padding:16px;transition:background .4s,color .4s}"));
+  client.print(F("body.light{background:#dce8f5;color:#1c2a3a}"));
+  client.print(F(".top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}"));
+  client.print(F(".logo{font-size:1.1rem;font-weight:700;color:#58a6ff}"));
+  client.print(F("body.light .logo{color:#1a6fc4}"));
+  client.print(F(".live{font-size:.65rem;background:rgba(63,185,80,.2);color:#3fb950;border:1px solid rgba(63,185,80,.3);border-radius:20px;padding:3px 8px;margin-left:6px}"));
+  client.print(F(".tog{background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.15);border-radius:20px;padding:5px 14px;font-size:.8rem;color:#e6edf3;cursor:pointer}"));
+  client.print(F("body.light .tog{background:rgba(0,0,0,.06);border-color:rgba(0,0,0,.15);color:#1c2a3a}"));
+  client.print(F(".hero{background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.1);border-radius:18px;padding:22px 18px 18px;margin-bottom:12px}"));
+  client.print(F("body.light .hero{background:rgba(255,255,255,.6);border-color:rgba(100,150,200,.2)}"));
+  client.print(F(".hero-row{display:flex;justify-content:space-between;align-items:flex-start}"));
+  client.print(F(".big{font-size:3.8rem;font-weight:700;line-height:1;color:#58a6ff}"));
+  client.print(F("body.light .big{color:#1a6fc4}"));
+  client.print(F(".cond{font-size:.8rem;color:#8b949e;margin-top:4px;text-transform:uppercase;letter-spacing:.06em}"));
+  client.print(F(".wicon{font-size:3.5rem}"));
+  client.print(F(".hero-stats{display:flex;gap:20px;margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)}"));
+  client.print(F(".hs{display:flex;flex-direction:column;gap:2px}"));
+  client.print(F(".hs .v{font-size:1rem;font-weight:600}"));
+  client.print(F(".hs .l{font-size:.65rem;color:#8b949e;text-transform:uppercase;letter-spacing:.06em}"));
+  client.print(F(".grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}"));
+  client.print(F(".card{background:rgba(255,255,255,.06);border:1.5px solid rgba(255,255,255,.09);border-radius:14px;padding:14px 12px;position:relative;overflow:hidden}"));
+  client.print(F("body.light .card{background:rgba(255,255,255,.6);border-color:rgba(100,150,200,.2)}"));
+  client.print(F(".card .ci{font-size:1.4rem}"));
+  client.print(F(".card .cv{font-size:1.4rem;font-weight:700;margin:4px 0 2px}"));
+  client.print(F(".card .cl{font-size:.65rem;color:#8b949e;text-transform:uppercase;letter-spacing:.07em}"));
+  client.print(F(".bar{height:3px;border-radius:3px;position:absolute;bottom:0;left:0;right:0}"));
+  client.print(F(".bt{background:linear-gradient(90deg,#ff6b35,#f7931e)}"));
+  client.print(F(".bh{background:linear-gradient(90deg,#58d6ff,#4fc3f7)}"));
+  client.print(F(".bp{background:linear-gradient(90deg,#a78bfa,#7c3aed)}"));
+  client.print(F(".ba{background:linear-gradient(90deg,#3fb950,#22c55e)}"));
+  client.print(F(".br{background:linear-gradient(90deg,#3b82f6,#06b6d4)}"));
+  client.print(F(".badge{display:inline-block;border-radius:20px;padding:3px 10px;font-size:.72rem;font-weight:600}"));
+  client.print(F(".bg{background:rgba(63,185,80,.18);color:#3fb950;border:1px solid rgba(63,185,80,.3)}"));
+  client.print(F(".bb{background:rgba(248,81,73,.18);color:#f85149;border:1px solid rgba(248,81,73,.3)}"));
+  client.print(F(".bw{background:rgba(210,153,34,.18);color:#d29922;border:1px solid rgba(210,153,34,.3)}"));
+  client.print(F(".rain-card{grid-column:1/-1}"));
+  client.print(F(".sbar{display:flex;align-items:center;gap:6px;font-size:.68rem;color:#8b949e;justify-content:center;padding-top:4px}"));
+  client.print(F(".sdot{width:6px;height:6px;border-radius:50%;background:#3fb950}"));
+  client.print(F(".sdot.spin{background:#d29922;animation:pu 1s infinite}"));
+  client.print(F("@keyframes pu{0%,100%{opacity:1}50%{opacity:.3}}"));
+  client.print(F("@keyframes fl{0%{opacity:1}50%{opacity:.3}100%{opacity:1}}"));
+  client.print(F(".fl{animation:fl .5s ease}"));
+  client.print(F("</style></head><body>"));
+
+  client.print(F("<div class='top'>"));
+  client.print(F("<div><span class='logo'>&#127782; WeatherNode</span><span class='live'>&#9679; LIVE</span></div>"));
+  client.print(F("<button class='tog' onclick='toggleTheme()' id='tBtn'>&#9790; Night</button>"));
+  client.print(F("</div>"));
+
+  // Hero card
+  client.print(F("<div class='hero'>"));
+  client.print(F("<div class='hero-row'>"));
+  client.print(F("<div><div class='big' id='hT'>--&deg;C</div><div class='cond' id='hC'>Loading...</div></div>"));
+  client.print(F("<div class='wicon' id='hI'>&#127780;</div>"));
+  client.print(F("</div>"));
+  client.print(F("<div class='hero-stats'>"));
+  client.print(F("<div class='hs'><span class='v' id='hH'>--%</span><span class='l'>Humidity</span></div>"));
+  client.print(F("<div class='hs'><span class='v' id='hP'>-- hPa</span><span class='l'>Pressure</span></div>"));
+  client.print(F("<div class='hs'><span class='v' id='hF'>--</span><span class='l'>Feels Like</span></div>"));
+  client.print(F("</div></div>"));
+
+  // Grid cards
+  client.print(F("<div class='grid'>"));
+  client.print(F("<div class='card'><div class='ci'>&#127777;</div><div class='cv' id='cT'>--</div><div class='cl'>Temperature</div><div class='bar bt'></div></div>"));
+  client.print(F("<div class='card'><div class='ci'>&#128167;</div><div class='cv' id='cH'>--</div><div class='cl'>Humidity</div><div class='bar bh'></div></div>"));
+  client.print(F("<div class='card'><div class='ci'>&#129498;</div><div class='cv' id='cP'>--</div><div class='cl'>Pressure</div><div class='bar bp'></div></div>"));
+  client.print(F("<div class='card'><div class='ci'>&#127807;</div><div class='cv' id='cA'>--</div><div class='cl'>Air Quality</div><div class='bar ba'></div></div>"));
+  client.print(F("<div class='card rain-card'><div class='ci' id='rI'>&#9729;</div><div class='cv' id='cR'>--</div><div class='cl'>Rain Sensor</div><div class='bar br'></div></div>"));
+  client.print(F("</div>"));
+
+  // Status bar
+  client.print(F("<div class='sbar'><span class='sdot spin' id='sd'></span><span id='st'>Connecting...</span></div>"));
+
+  // JavaScript
+  client.print(F("<script>"));
+  client.print(F("var isLight=false;"));
+  client.print(F("function toggleTheme(){"));
+  client.print(F("isLight=!isLight;"));
+  client.print(F("document.body.classList.toggle('light',isLight);"));
+  client.print(F("document.getElementById('tBtn').innerHTML=isLight?'&#9790; Night':'&#9728; Day';"));
+  client.print(F("}"));
+
+  client.print(F("function wIcon(t,r){"));
+  client.print(F("if(r==0)return'&#127783;';"));
+  client.print(F("if(t>35)return'&#9728;';"));
+  client.print(F("if(t>25)return'&#127780;';"));
+  client.print(F("if(t>15)return'&#9925;';"));
+  client.print(F("return'&#127784;';"));
+  client.print(F("}"));
+
+  client.print(F("function wCond(t,r){"));
+  client.print(F("if(r==0)return'RAINING';"));
+  client.print(F("if(t>35)return'VERY HOT';"));
+  client.print(F("if(t>28)return'WARM & SUNNY';"));
+  client.print(F("if(t>20)return'PLEASANT';"));
+  client.print(F("if(t>12)return'COOL';"));
+  client.print(F("return'COLD';"));
+  client.print(F("}"));
+
+  client.print(F("function fl(id){"));
+  client.print(F("var e=document.getElementById(id);"));
+  client.print(F("if(!e)return;"));
+  client.print(F("e.classList.remove('fl');"));
+  client.print(F("void e.offsetWidth;"));
+  client.print(F("e.classList.add('fl');"));
+  client.print(F("}"));
+
+  client.print(F("var fails=0;"));
+  client.print(F("function fetchData(){"));
+  client.print(F("fetch('/data')"));
+  client.print(F(".then(function(r){return r.json();})"));
+  client.print(F(".then(function(d){"));
+  client.print(F("fails=0;"));
+  client.print(F("var sd=document.getElementById('sd');"));
+  client.print(F("sd.className='sdot';"));
+  client.print(F("var now=new Date();"));
+  client.print(F("document.getElementById('st').textContent='Updated '+now.toLocaleTimeString();"));
+  client.print(F("var t=parseFloat(d.t),h=parseFloat(d.h),p=parseFloat(d.p);"));
+  client.print(F("var a=parseInt(d.a),r=parseInt(d.r);"));
+  client.print(F("var fl2=t-0.55*(1-h/100)*(t-14.5);"));
+  client.print(F("document.getElementById('hT').innerHTML=t.toFixed(1)+'&deg;C';"));
+  client.print(F("document.getElementById('hC').textContent=wCond(t,r);"));
+  client.print(F("document.getElementById('hI').innerHTML=wIcon(t,r);"));
+  client.print(F("document.getElementById('hH').textContent=h.toFixed(1)+'%';"));
+  client.print(F("document.getElementById('hP').textContent=p.toFixed(0)+' hPa';"));
+  client.print(F("document.getElementById('hF').textContent=fl2.toFixed(1)+'\u00B0C';"));
+  client.print(F("document.getElementById('cT').textContent=t.toFixed(1)+'\u00B0C';"));
+  client.print(F("document.getElementById('cH').textContent=h.toFixed(1)+'%';"));
+  client.print(F("document.getElementById('cP').textContent=p.toFixed(0)+' hPa';"));
+  client.print(F("document.getElementById('cA').innerHTML=a==0?"));
+  client.print(F("'<span class=\"badge bb\">Poor</span>':'<span class=\"badge bg\">Good</span>';"));
+  client.print(F("document.getElementById('rI').innerHTML=r==0?'&#127783;':'&#9728;';"));
+  client.print(F("document.getElementById('cR').innerHTML=r==0?"));
+  client.print(F("'<span class=\"badge bw\">Rain!</span>':'<span class=\"badge bg\">No Rain</span>';"));
+  client.print(F("['hT','cT','cH','cP','hH','hP'].forEach(fl);"));
+  client.print(F("})"));
+  client.print(F(".catch(function(){"));
+  client.print(F("fails++;"));
+  client.print(F("document.getElementById('sd').className='sdot spin';"));
+  client.print(F("document.getElementById('st').textContent='Reconnecting... ('+fails+')';"));
+  client.print(F("});"));
+  client.print(F("}"));
+  client.print(F("fetchData();"));
+  client.print(F("setInterval(fetchData,4
+  000);"));
+  client.print(F("</script></body></html>"));
+}
+
+void loop() {
+  readSensors();
+
+  WiFiClient client = server.available();
+
+  if (!client) {
+    yield();
+    return;
+  }
+
+  Serial.println("Client connected");
+
+  unsigned long t0 = millis();
+  while (!client.available() && millis() - t0 < 1000) {
+    yield();
+  }
+
+  String req = client.readString();
+  Serial.println(req);
+
+  if (req.indexOf("/data") != -1) {
+    sendJSON(client);
+  } else {
+    sendWebPage(client);
+  }
+
+  client.stop();
+  yield();
+}
